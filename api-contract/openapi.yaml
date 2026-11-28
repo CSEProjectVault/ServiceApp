@@ -1,0 +1,1236 @@
+openapi: 3.0.3
+info:
+  title: Appliance Service API
+  version: 0.1.0
+  description: |
+    Contract for the appliance service platform. This file is the single source of truth
+    for the API. Developer A drafts it, both developers approve every change.
+
+    Scope of this draft (weeks 1-4): auth, catalog, appliances, uploads, tickets.
+    Dispatch, estimates, payments, reviews and notifications are added in later pull requests.
+
+    Conventions
+    - Base path /api/v1, JSON bodies, JWT bearer tokens.
+    - Money is always a whole number of paise (integer). 29900 means Rs 299.00.
+    - Timestamps are ISO 8601 in UTC.
+    - Errors always use the Error schema.
+    - Retryable writes (ticket creation) accept an Idempotency-Key header.
+    - Lists are page based: page (from 1) and pageSize (default 20, max 100).
+    - Ticket statuses are a fixed list. Do not add or rename a status without both approvals.
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local backend
+  - url: http://localhost:4010
+    description: Local mock server (Prism), used by the mobile developer
+  - url: https://staging.example.com/api/v1
+    description: Staging (replace with the real host)
+tags:
+  - name: Auth
+    description: Phone OTP login for customers and technicians, email login for staff
+  - name: Profile
+    description: The signed-in user, saved addresses and push tokens
+  - name: Catalog
+    description: Appliance types, brands, models and the service menu
+  - name: Appliances
+    description: The customer's appliance wallet
+  - name: Uploads
+    description: Signed URLs for direct file upload to storage
+  - name: Tickets
+    description: Complaints and their timeline
+security:
+  - bearerAuth: []
+paths:
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Send a one-time code to a phone number
+      operationId: requestOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpRequest'
+      responses:
+        '202':
+          description: Code sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpRequested'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify the code and receive tokens
+      operationId: verifyOtp
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerify'
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          description: Wrong or expired code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/staff/login:
+    post:
+      tags: [Auth]
+      summary: Staff login for the admin dashboard
+      operationId: staffLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffLogin'
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          description: Wrong credentials or code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Exchange a refresh token for new tokens
+      operationId: refreshTokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '200':
+          description: New tokens
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthTokens'
+        '401':
+          description: Refresh token invalid or expired
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke the refresh token
+      operationId: logout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      responses:
+        '204':
+          description: Signed out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /me:
+    get:
+      tags: [Profile]
+      summary: Get the signed-in user
+      operationId: getMe
+      responses:
+        '200':
+          description: The user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Profile]
+      summary: Update name, email or language
+      operationId: updateMe
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: The updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /me/addresses:
+    get:
+      tags: [Profile]
+      summary: List saved addresses
+      operationId: listAddresses
+      responses:
+        '200':
+          description: Addresses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Address'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Profile]
+      summary: Save an address
+      operationId: createAddress
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddressCreate'
+      responses:
+        '201':
+          description: The saved address
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /me/device-token:
+    post:
+      tags: [Profile]
+      summary: Register a push notification token for this device
+      operationId: registerDeviceToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceTokenCreate'
+      responses:
+        '204':
+          description: Registered
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /appliance-types:
+    get:
+      tags: [Catalog]
+      summary: List appliance types
+      operationId: listApplianceTypes
+      responses:
+        '200':
+          description: Appliance types
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplianceType'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /brands:
+    get:
+      tags: [Catalog]
+      summary: List brands, optionally for one appliance type
+      operationId: listBrands
+      parameters:
+        - name: applianceTypeId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Brands
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Brand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /models:
+    get:
+      tags: [Catalog]
+      summary: List models for a brand and appliance type
+      operationId: listModels
+      parameters:
+        - name: brandId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: applianceTypeId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Models
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApplianceModel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /services:
+    get:
+      tags: [Catalog]
+      summary: Service menu with visit fee and fixed prices
+      operationId: listServices
+      parameters:
+        - name: applianceTypeId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Services
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Service'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /appliances:
+    get:
+      tags: [Appliances]
+      summary: List my appliances
+      operationId: listAppliances
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: Appliances
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApplianceList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Appliances]
+      summary: Add an appliance to my wallet
+      operationId: createAppliance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplianceCreate'
+      responses:
+        '201':
+          description: The appliance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appliance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /appliances/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Appliances]
+      summary: Get one appliance
+      operationId: getAppliance
+      responses:
+        '200':
+          description: The appliance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appliance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Appliances]
+      summary: Update an appliance
+      operationId: updateAppliance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplianceUpdate'
+      responses:
+        '200':
+          description: The updated appliance
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Appliance'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /uploads/sign:
+    post:
+      tags: [Uploads]
+      summary: Get a short-lived signed URL to upload a file directly to storage
+      operationId: signUpload
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadSignRequest'
+      responses:
+        '200':
+          description: Signed upload details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadSignResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /tickets:
+    get:
+      tags: [Tickets]
+      summary: List my tickets, newest first
+      operationId: listTickets
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/TicketStatus'
+      responses:
+        '200':
+          description: Tickets
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Tickets]
+      summary: Raise a complaint
+      operationId: createTicket
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketCreate'
+      responses:
+        '201':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /tickets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Tickets]
+      summary: Get a ticket with its timeline and photos
+      operationId: getTicket
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /tickets/{id}/media:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Tickets]
+      summary: Attach an uploaded photo or video to a ticket
+      operationId: addTicketMedia
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketMediaCreate'
+      responses:
+        '201':
+          description: The attached media
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketMedia'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /tickets/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Tickets]
+      summary: Cancel a ticket before work starts
+      operationId: cancelTicket
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketCancel'
+      responses:
+        '200':
+          description: The cancelled ticket
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A unique value per attempt (for example a UUID). A retry with the same value returns the original result instead of creating a duplicate.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 100
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Not found, or not yours to see
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: The action is not allowed in the current ticket status
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: The request body or query is invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable code the apps translate
+          example: VALIDATION_FAILED
+        message:
+          type: string
+          example: One or more fields are invalid
+        fieldErrors:
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+                example: phone
+              message:
+                type: string
+                example: Must be a valid phone number
+    Paise:
+      type: integer
+      minimum: 0
+      description: Amount in paise (1 rupee = 100 paise)
+      example: 29900
+    Language:
+      type: string
+      enum: [ml, en, hi]
+      example: ml
+    Role:
+      type: string
+      enum: [CUSTOMER, TECHNICIAN, OPS, ADMIN]
+      example: CUSTOMER
+    AppRole:
+      type: string
+      description: Which app is signing in
+      enum: [CUSTOMER, TECHNICIAN]
+      example: CUSTOMER
+    OtpRequest:
+      type: object
+      required: [phone, role]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+[1-9][0-9]{7,14}$'
+          description: Phone number in international format
+          example: '+919876543210'
+        role:
+          $ref: '#/components/schemas/AppRole'
+    OtpRequested:
+      type: object
+      required: [expiresInSeconds]
+      properties:
+        expiresInSeconds:
+          type: integer
+          example: 300
+        resendAfterSeconds:
+          type: integer
+          example: 30
+    OtpVerify:
+      type: object
+      required: [phone, role, code]
+      properties:
+        phone:
+          type: string
+          pattern: '^\+[1-9][0-9]{7,14}$'
+          example: '+919876543210'
+        role:
+          $ref: '#/components/schemas/AppRole'
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: '123456'
+    StaffLogin:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: ops@example.com
+        password:
+          type: string
+          format: password
+        totpCode:
+          type: string
+          pattern: '^[0-9]{6}$'
+          description: Two-factor code, required for staff accounts
+          example: '654321'
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+    AuthTokens:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        expiresIn:
+          type: integer
+          description: Access token lifetime in seconds
+          example: 900
+        user:
+          $ref: '#/components/schemas/User'
+    User:
+      type: object
+      required: [id, phone, role, language]
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+          example: '+919876543210'
+        name:
+          type: string
+          nullable: true
+          example: Anita Menon
+        email:
+          type: string
+          format: email
+          nullable: true
+        role:
+          $ref: '#/components/schemas/Role'
+        language:
+          $ref: '#/components/schemas/Language'
+    UserUpdate:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+        language:
+          $ref: '#/components/schemas/Language'
+    Address:
+      type: object
+      required: [id, label, line1, city, pincode]
+      properties:
+        id:
+          type: string
+          format: uuid
+        label:
+          type: string
+          example: Home
+        line1:
+          type: string
+          example: Flat 4B, Lake View Apartments
+        area:
+          type: string
+          nullable: true
+          example: Kakkanad
+        city:
+          type: string
+          example: Kochi
+        pincode:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: '682030'
+        lat:
+          type: number
+          format: double
+          nullable: true
+          example: 10.0159
+        lng:
+          type: number
+          format: double
+          nullable: true
+          example: 76.3419
+    AddressCreate:
+      type: object
+      required: [label, line1, city, pincode]
+      properties:
+        label:
+          type: string
+          example: Home
+        line1:
+          type: string
+        area:
+          type: string
+        city:
+          type: string
+        pincode:
+          type: string
+          pattern: '^[0-9]{6}$'
+        lat:
+          type: number
+          format: double
+        lng:
+          type: number
+          format: double
+    DeviceTokenCreate:
+      type: object
+      required: [token, platform]
+      properties:
+        token:
+          type: string
+        platform:
+          type: string
+          enum: [android, ios]
+    ApplianceType:
+      type: object
+      required: [id, name, defaultWarrantyMonths]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Air conditioner
+        defaultWarrantyMonths:
+          type: integer
+          example: 12
+    Brand:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Voltas
+    ApplianceModel:
+      type: object
+      required: [id, brandId, applianceTypeId, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        brandId:
+          type: string
+          format: uuid
+        applianceTypeId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: 185V Vectra Elite
+    Service:
+      type: object
+      required: [id, applianceTypeId, name, visitFeePaise]
+      properties:
+        id:
+          type: string
+          format: uuid
+        applianceTypeId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: AC general service
+        description:
+          type: string
+          nullable: true
+        visitFeePaise:
+          $ref: '#/components/schemas/Paise'
+        fixedPricePaise:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: Set for fixed-price menu items, null when an estimate is needed after diagnosis
+    Appliance:
+      type: object
+      required: [id, applianceTypeId, brandId]
+      properties:
+        id:
+          type: string
+          format: uuid
+        applianceTypeId:
+          type: string
+          format: uuid
+        brandId:
+          type: string
+          format: uuid
+        modelId:
+          type: string
+          format: uuid
+          nullable: true
+        serialNo:
+          type: string
+          nullable: true
+        purchaseDate:
+          type: string
+          format: date
+          nullable: true
+          example: '2025-04-18'
+        invoiceUrl:
+          type: string
+          nullable: true
+        warrantyEnd:
+          type: string
+          format: date
+          nullable: true
+          example: '2026-04-18'
+        createdAt:
+          type: string
+          format: date-time
+    ApplianceCreate:
+      type: object
+      required: [applianceTypeId, brandId]
+      properties:
+        applianceTypeId:
+          type: string
+          format: uuid
+        brandId:
+          type: string
+          format: uuid
+        modelId:
+          type: string
+          format: uuid
+        serialNo:
+          type: string
+        purchaseDate:
+          type: string
+          format: date
+        invoiceUrl:
+          type: string
+          description: The fileUrl returned by /uploads/sign
+        warrantyEnd:
+          type: string
+          format: date
+          description: Optional. If omitted, calculated from purchaseDate and the type's default warranty.
+    ApplianceUpdate:
+      type: object
+      properties:
+        modelId:
+          type: string
+          format: uuid
+        serialNo:
+          type: string
+        purchaseDate:
+          type: string
+          format: date
+        invoiceUrl:
+          type: string
+        warrantyEnd:
+          type: string
+          format: date
+    ApplianceList:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appliance'
+        page:
+          type: integer
+          example: 1
+        pageSize:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 1
+    UploadSignRequest:
+      type: object
+      required: [purpose, contentType]
+      properties:
+        purpose:
+          type: string
+          enum: [APPLIANCE_INVOICE, TICKET_COMPLAINT, TICKET_BEFORE, TICKET_AFTER, TECHNICIAN_DOCUMENT]
+        contentType:
+          type: string
+          enum: [image/jpeg, image/png, video/mp4, application/pdf]
+        sizeBytes:
+          type: integer
+          maximum: 52428800
+          description: Maximum 50 MB
+    UploadSignResponse:
+      type: object
+      required: [uploadUrl, fileUrl, expiresAt]
+      properties:
+        uploadUrl:
+          type: string
+          description: Upload the file here with an HTTP PUT. Valid for a few minutes.
+        fileUrl:
+          type: string
+          description: Store this value on the appliance or ticket after the upload succeeds
+        expiresAt:
+          type: string
+          format: date-time
+    TicketStatus:
+      type: string
+      description: Fixed lifecycle. Changes need approval from both developers.
+      enum:
+        - CREATED
+        - ASSIGNING
+        - UNASSIGNED
+        - ASSIGNED
+        - EN_ROUTE
+        - ARRIVED
+        - DIAGNOSING
+        - ESTIMATE_SENT
+        - IN_PROGRESS
+        - PARTS_PENDING
+        - COMPLETED
+        - PAID
+        - CLOSED
+        - CLOSED_NO_REPAIR
+        - CANCELLED
+        - REOPENED
+      example: CREATED
+    TicketCreate:
+      type: object
+      required: [applianceId, addressId, faultCode, slotStart, slotEnd]
+      properties:
+        applianceId:
+          type: string
+          format: uuid
+        addressId:
+          type: string
+          format: uuid
+        faultCode:
+          type: string
+          description: Code from the guided fault list
+          example: AC_NOT_COOLING
+        description:
+          type: string
+          maxLength: 1000
+        slotStart:
+          type: string
+          format: date-time
+        slotEnd:
+          type: string
+          format: date-time
+        mediaUrls:
+          type: array
+          description: fileUrl values already uploaded through /uploads/sign
+          items:
+            type: string
+    TicketCancel:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 300
+    TechnicianSummary:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          example: Suresh Kumar
+        photoUrl:
+          type: string
+          nullable: true
+        ratingAvg:
+          type: number
+          format: float
+          nullable: true
+          example: 4.7
+        maskedPhone:
+          type: string
+          nullable: true
+          description: Masked or in-app call number, never the private number
+    Ticket:
+      type: object
+      required: [id, number, status, applianceId, addressId, slotStart, slotEnd, visitFeePaise, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        number:
+          type: integer
+          description: Human-friendly ticket number shown to customers
+          example: 1042
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        applianceId:
+          type: string
+          format: uuid
+        addressId:
+          type: string
+          format: uuid
+        faultCode:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
+        slotStart:
+          type: string
+          format: date-time
+        slotEnd:
+          type: string
+          format: date-time
+        visitFeePaise:
+          $ref: '#/components/schemas/Paise'
+        technician:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/TechnicianSummary'
+        createdAt:
+          type: string
+          format: date-time
+    TicketList:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+        page:
+          type: integer
+          example: 1
+        pageSize:
+          type: integer
+          example: 20
+        total:
+          type: integer
+          example: 1
+    TicketEvent:
+      type: object
+      required: [id, toStatus, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fromStatus:
+          type: string
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/TicketStatus'
+        toStatus:
+          $ref: '#/components/schemas/TicketStatus'
+        note:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    TicketMediaKind:
+      type: string
+      enum: [COMPLAINT, BEFORE, AFTER]
+    TicketMedia:
+      type: object
+      required: [id, kind, fileUrl]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: '#/components/schemas/TicketMediaKind'
+        fileUrl:
+          type: string
+    TicketMediaCreate:
+      type: object
+      required: [kind, fileUrl]
+      properties:
+        kind:
+          $ref: '#/components/schemas/TicketMediaKind'
+        fileUrl:
+          type: string
+    TicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/Ticket'
+        - type: object
+          required: [events, media]
+          properties:
+            events:
+              type: array
+              description: Timeline, oldest first
+              items:
+                $ref: '#/components/schemas/TicketEvent'
+            media:
+              type: array
+              items:
+                $ref: '#/components/schemas/TicketMedia'
