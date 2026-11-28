@@ -1,0 +1,249 @@
+// Database schema v1 (weeks 1-4). Owner: Developer A.
+// Install Prisma 6 (npm i -D prisma@6 && npm i @prisma/client@6). This file uses the Prisma 6
+// datasource syntax; Prisma 7 moves the connection URL into prisma.config.ts.
+//
+// Rules for this schema
+// - Money is stored as whole paise (Int), never as a decimal or float.
+// - ticket_events is append-only: never update or delete rows.
+// - Records tied to money or disputes are never hard-deleted (use deletedAt).
+// - PostGIS is enabled by docker/postgres-init/01-extensions.sql. It is first needed
+//   for dispatch in week 6, when a geography column and index are added by a raw SQL migration.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  TECHNICIAN
+  OPS
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum Language {
+  ml
+  en
+  hi
+}
+
+// Keep in sync with TicketStatus in api-contract/openapi.yaml
+enum TicketStatus {
+  CREATED
+  ASSIGNING
+  UNASSIGNED
+  ASSIGNED
+  EN_ROUTE
+  ARRIVED
+  DIAGNOSING
+  ESTIMATE_SENT
+  IN_PROGRESS
+  PARTS_PENDING
+  COMPLETED
+  PAID
+  CLOSED
+  CLOSED_NO_REPAIR
+  CANCELLED
+  REOPENED
+}
+
+enum MediaKind {
+  COMPLAINT
+  BEFORE
+  AFTER
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  phone        String     @unique
+  name         String?
+  email        String?    @unique
+  // Staff (OPS, ADMIN) sign in with email and password; customers and technicians use OTP
+  passwordHash String?    @map("password_hash")
+  role         Role       @default(CUSTOMER)
+  language     Language   @default(ml)
+  status       UserStatus @default(ACTIVE)
+  photoUrl     String?    @map("photo_url")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  deletedAt    DateTime?  @map("deleted_at")
+
+  addresses           Address[]
+  appliances          Appliance[]
+  ticketsAsCustomer   Ticket[]      @relation("TicketCustomer")
+  ticketsAsTechnician Ticket[]      @relation("TicketTechnician")
+  ticketEvents        TicketEvent[]
+
+  @@map("users")
+}
+
+model Address {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  label     String
+  line1     String
+  area      String?
+  city      String
+  pincode   String
+  lat       Float?
+  lng       Float?
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user    User     @relation(fields: [userId], references: [id])
+  tickets Ticket[]
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+model ApplianceType {
+  id                    String @id @default(uuid()) @db.Uuid
+  name                  String @unique
+  defaultWarrantyMonths Int    @default(12) @map("default_warranty_months")
+
+  models     ApplianceModel[]
+  appliances Appliance[]
+  services   Service[]
+
+  @@map("appliance_types")
+}
+
+model Brand {
+  id   String @id @default(uuid()) @db.Uuid
+  name String @unique
+
+  models     ApplianceModel[]
+  appliances Appliance[]
+
+  @@map("brands")
+}
+
+model ApplianceModel {
+  id              String @id @default(uuid()) @db.Uuid
+  brandId         String @map("brand_id") @db.Uuid
+  applianceTypeId String @map("appliance_type_id") @db.Uuid
+  name            String
+
+  brand         Brand         @relation(fields: [brandId], references: [id])
+  applianceType ApplianceType @relation(fields: [applianceTypeId], references: [id])
+  appliances    Appliance[]
+
+  @@unique([brandId, applianceTypeId, name])
+  @@map("appliance_models")
+}
+
+model Appliance {
+  id              String    @id @default(uuid()) @db.Uuid
+  ownerId         String    @map("owner_id") @db.Uuid
+  applianceTypeId String    @map("appliance_type_id") @db.Uuid
+  brandId         String    @map("brand_id") @db.Uuid
+  modelId         String?   @map("model_id") @db.Uuid
+  serialNo        String?   @map("serial_no")
+  purchaseDate    DateTime? @map("purchase_date") @db.Date
+  invoiceUrl      String?   @map("invoice_url")
+  // Stored so expiry reminders are a simple date query
+  warrantyEnd     DateTime? @map("warranty_end") @db.Date
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  owner         User            @relation(fields: [ownerId], references: [id])
+  applianceType ApplianceType   @relation(fields: [applianceTypeId], references: [id])
+  brand         Brand           @relation(fields: [brandId], references: [id])
+  model         ApplianceModel? @relation(fields: [modelId], references: [id])
+  tickets       Ticket[]
+
+  @@index([ownerId])
+  @@index([warrantyEnd])
+  @@map("appliances")
+}
+
+model Service {
+  id              String  @id @default(uuid()) @db.Uuid
+  applianceTypeId String  @map("appliance_type_id") @db.Uuid
+  name            String
+  description     String?
+  visitFeePaise   Int     @map("visit_fee_paise")
+  // Null when an estimate is needed after diagnosis
+  fixedPricePaise Int?    @map("fixed_price_paise")
+  active          Boolean @default(true)
+
+  applianceType ApplianceType @relation(fields: [applianceTypeId], references: [id])
+
+  @@unique([applianceTypeId, name])
+  @@map("services")
+}
+
+model Ticket {
+  id             String       @id @default(uuid()) @db.Uuid
+  // Human-friendly number shown to customers
+  number         Int          @unique @default(autoincrement())
+  customerId     String       @map("customer_id") @db.Uuid
+  applianceId    String       @map("appliance_id") @db.Uuid
+  addressId      String       @map("address_id") @db.Uuid
+  technicianId   String?      @map("technician_id") @db.Uuid
+  faultCode      String?      @map("fault_code")
+  description    String?
+  slotStart      DateTime     @map("slot_start")
+  slotEnd        DateTime     @map("slot_end")
+  status         TicketStatus @default(CREATED)
+  priority       Int          @default(0)
+  visitFeePaise  Int          @map("visit_fee_paise")
+  // Same key on a retry returns the original ticket instead of creating a duplicate
+  idempotencyKey String?      @map("idempotency_key")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  customer   User          @relation("TicketCustomer", fields: [customerId], references: [id])
+  technician User?         @relation("TicketTechnician", fields: [technicianId], references: [id])
+  appliance  Appliance     @relation(fields: [applianceId], references: [id])
+  address    Address       @relation(fields: [addressId], references: [id])
+  events     TicketEvent[]
+  media      TicketMedia[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([status, createdAt])
+  @@index([technicianId, status])
+  @@map("tickets")
+}
+
+// Append-only audit log. Powers the timeline in all three apps and dispute evidence.
+model TicketEvent {
+  id         String        @id @default(uuid()) @db.Uuid
+  ticketId   String        @map("ticket_id") @db.Uuid
+  fromStatus TicketStatus? @map("from_status")
+  toStatus   TicketStatus  @map("to_status")
+  actorId    String?       @map("actor_id") @db.Uuid
+  note       String?
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id])
+  actor  User?  @relation(fields: [actorId], references: [id])
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_events")
+}
+
+model TicketMedia {
+  id        String    @id @default(uuid()) @db.Uuid
+  ticketId  String    @map("ticket_id") @db.Uuid
+  kind      MediaKind
+  fileUrl   String    @map("file_url")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id])
+
+  @@index([ticketId])
+  @@map("ticket_media")
+}
