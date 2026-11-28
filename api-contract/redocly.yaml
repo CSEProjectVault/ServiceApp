@@ -1,0 +1,7 @@
+# Lint rules for the API contract. Start from the lenient "minimal" set so the check
+# catches real errors (broken references, invalid structure) without noise.
+extends:
+  - minimal
+rules:
+  # The contract lists local and mock servers on purpose
+  no-server-example.com: off
