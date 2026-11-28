@@ -1,0 +1,26 @@
+name: API contract check
+
+# Fails the pull request if api-contract/openapi.yaml is not a valid OpenAPI file.
+
+on:
+  pull_request:
+    paths:
+      - 'api-contract/**'
+      - '.github/workflows/contract-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'api-contract/**'
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Lint the contract
+        run: npx --yes @redocly/cli@1 lint api-contract/openapi.yaml --config api-contract/redocly.yaml

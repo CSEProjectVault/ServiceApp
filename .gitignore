@@ -1,0 +1,140 @@
+# ---------- Secrets and environment ----------
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.p8
+*.jks
+*.keystore
+key.properties
+**/key.properties
+service-account*.json
+firebase-adminsdk*.json
+google-services.json
+GoogleService-Info.plist
+/secrets/
+
+# Mobile build config: commit mobile/env.example.json, never the filled copies
+/mobile/env/
+
+# ---------- OS files ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+
+# ---------- IDEs and editors ----------
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.sublime-project
+*.sublime-workspace
+
+# ---------- Logs and temp ----------
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+/logs/
+/tmp/
+/temp/
+.cache/
+
+# ---------- Node (backend and admin) ----------
+node_modules/
+dist/
+build/
+coverage/
+.nyc_output/
+.eslintcache
+*.tsbuildinfo
+.npm/
+.pnpm-store/
+.vite/
+.parcel-cache/
+.turbo/
+
+# ---------- NestJS / Prisma ----------
+# Keep prisma/migrations and prisma/schema.prisma in version control
+prisma/*.db
+prisma/*.db-journal
+
+# ---------- Flutter / Dart ----------
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+.fvm/
+# Generated Dart code (build_runner, generated API client) is committed so both
+# developers build the same code. Add *.g.dart / *.freezed.dart here only if you
+# decide to generate it in CI instead.
+
+# Apps commit pubspec.lock; the shared package does not
+/mobile/shared/pubspec.lock
+
+# ---------- Android ----------
+**/android/.gradle/
+**/android/captures/
+**/android/local.properties
+**/android/gradlew
+**/android/gradlew.bat
+**/android/gradle/wrapper/gradle-wrapper.jar
+**/android/app/debug/
+**/android/app/profile/
+**/android/app/release/
+**/android/.cxx/
+*.apk
+*.aab
+*.ap_
+
+# ---------- iOS / macOS ----------
+**/ios/Pods/
+**/ios/.symlinks/
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+**/ios/Flutter/App.framework
+**/ios/Flutter/Flutter.framework
+**/ios/Flutter/Flutter.podspec
+**/ios/ServiceDefinitions.json
+**/ios/Runner/GeneratedPluginRegistrant.*
+**/ios/**/xcuserdata/
+**/macos/Pods/
+*.ipa
+*.dSYM.zip
+*.dSYM
+DerivedData/
+
+# ---------- Docker and local data ----------
+docker-compose.override.yml
+.docker/
+/pgdata/
+/postgres-data/
+/redis-data/
+/minio-data/
+*.sqlite
+*.sqlite3
+*.db
+
+# ---------- Local uploads and dumps ----------
+# Anchored to the repo root on purpose: backend/src/storage and backend/src/uploads
+# are source modules (signed-URL uploads) and must stay tracked.
+/uploads/
+/storage/
+*.sql.bak
+*.dump
+
+# ---------- Test and tooling output ----------
+playwright-report/
+test-results/
